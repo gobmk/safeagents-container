@@ -32,6 +32,15 @@ TOOLS='{"type":"function","function":{"name":"bash","description":"d","parameter
 pass() { echo "ok:   $*"; }
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
+# Normalize to the canonical tag docker-compose.yml references, so the
+# `--no-build` smoke run works whether the image was built locally or is a
+# registry tag loaded/pulled by CI.
+if ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
+  docker pull "$IMAGE" || fail "image not found locally and pull failed: $IMAGE (run 'docker compose build' first)"
+fi
+docker tag "$IMAGE" safeagents-container:latest
+export SAFEAGENTS_IMAGE=safeagents-container:latest
+
 # The journal file is created by the container as uid 10001 (mode 0600), so
 # the host user may not be able to delete it; fall back to root-in-container.
 rm_journal() {
