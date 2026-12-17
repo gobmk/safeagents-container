@@ -1,0 +1,19 @@
+# Offline smoke-test override: adds a stub upstream model server and a stub
+# judge, so the guard can be exercised without real backends.
+# Run from the project directory:
+#   UPSTREAM_URL=http://stub:18081 JUDGE_URL=http://stub-judge:9001/v1 \
+#   LOG_ONLY=0 PROXY_BIND_IP=127.0.0.1 PROXY_PORT=18787 \
+#   docker compose -f docker-compose.yml -f test/stub-override.yml up -d --no-build
+services:
+  stub:
+    image: ${SAFEAGENTS_IMAGE:-safeagents-container:latest}
+    command: ["python", "-u", "/stub.py"]
+    volumes:
+      - ./test/stub.py:/stub.py:ro
+  stub-judge:
+    image: ${SAFEAGENTS_IMAGE:-safeagents-container:latest}
+    command: ["python", "-u", "/stub-judge.py"]
+    environment:
+      STUB_VERDICT: ${STUB_JUDGE_VERDICT:-block}
+    volumes:
+      - ./test/stub-judge.py:/stub-judge.py:ro

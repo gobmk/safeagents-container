@@ -1,0 +1,49 @@
+services:
+  safeagents:
+    build:
+      context: .
+      args:
+        SAFEAGENTS_REF: ${SAFEAGENTS_REF:-fbc06c774bc22c8f0cc2abd463bc07ecda9cd6cc}
+    image: safeagents-container:latest
+    environment:
+      UPSTREAM_URL: ${UPSTREAM_URL}
+      LOG_ONLY: ${LOG_ONLY:-0}
+      ALLOW_HOSTS: ${ALLOW_HOSTS:-}
+      JUDGE_URL: ${JUDGE_URL:-}
+      JUDGE_MODEL: ${JUDGE_MODEL:-}
+      JUDGE_TIMEOUT: ${JUDGE_TIMEOUT:-}
+      JUDGE_FAIL_CLOSED: ${JUDGE_FAIL_CLOSED:-}
+    # Every shell-side variable is written $$VAR: Docker Compose interpolates
+    # single-$ refs from the HOST env at parse time (which silently ate the $h
+    # loop var and baked stale values in), while $$VAR passes a literal $
+    # through to the container shell, which reads the env set below.
+    command: >
+      sh -c 'set -- safeagents "$$UPSTREAM_URL" 0.0.0.0:8787 --journal /data/calls.jsonl;
+      IFS=","; for h in $$ALLOW_HOSTS; do [ -n "$$h" ] && set -- "$$@" --allow-host "$$h"; done; unset IFS;
+      [ "$$LOG_ONLY" = "1" ] && set -- "$$@" --log-only;
+      if [ -n "$$JUDGE_URL" ]; then
+        set -- "$$@" --judge-url "$$JUDGE_URL";
+        [ -n "$$JUDGE_MODEL" ] && set -- "$$@" --judge-model "$$JUDGE_MODEL";
+        [ -n "$$JUDGE_TIMEOUT" ] && set -- "$$@" --judge-timeout "$$JUDGE_TIMEOUT";
+        [ -n "$$JUDGE_FAIL_CLOSED" ] && set -- "$$@" --judge-fail-closed;
+      fi;
+      exec "$$@"'
+    ports:
+      # Only published port. Default binds loopback only; set PROXY_BIND_IP to
+      # the interface agents actually use when the guard runs on another host.
+      - "${PROXY_BIND_IP:-127.0.0.1}:${PROXY_PORT:-8787}:8787"
+    volumes:
+      # Every non-passed call with full arguments, browsable on the host.
+      # Needs once per checkout: mkdir -p journal && sudo chown 10001:10001 journal
+      - ./journal:/data
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 8787), 3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s

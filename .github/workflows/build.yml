@@ -1,0 +1,89 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*.*.*"]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      safeagents_ref:
+        description: "huggingface/safeagents git ref (sha, branch or tag) to build. Empty = the Dockerfile's pinned default."
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  REGISTRY: ghcr.io
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Docker metadata (tags, labels)
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ github.repository }}
+          tags: |
+            type=ref,event=branch
+            type=ref,event=pr
+            type=semver,pattern={{version}}
+            type=sha
+            type=raw,value=latest,enable={{is_default_branch}}
+
+      - name: Validate safeagents ref
+        env:
+          REF: ${{ inputs.safeagents_ref }}
+        run: |
+          # workflow_dispatch input; only collaborators can trigger it, and PR
+          # events leave it empty. Restrict to git-ref-safe chars anyway.
+          if [ -n "$REF" ] && ! echo "$REF" | grep -qE '^[A-Za-z0-9][A-Za-z0-9._/-]*$'; then
+            echo "::error::invalid safeagents_ref: $REF"
+            exit 1
+          fi
+
+      - name: Build image (loaded locally for the smoke test)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          push: false
+          # Tags come from metadata-action (repo/branch metadata, not untrusted
+          # input); SAFEAGENTS_REF is validated above and quoted in the
+          # Dockerfile.
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            SAFEAGENTS_REF=${{ inputs.safeagents_ref }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+          provenance: false
+
+      - name: Smoke test the image
+        env:
+          SAFEAGENTS_IMAGE: ${{ steps.meta.outputs.tags }}
+        run: ./test/smoke.sh
+
+      - name: Push image
+        if: github.event_name != 'pull_request'
+        run: |
+          echo "${{ steps.meta.outputs.tags }}" | while IFS= read -r tag; do
+            [ -n "$tag" ] && { echo "pushing $tag"; docker push "$tag"; }
+          done
